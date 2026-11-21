@@ -71,7 +71,10 @@ const intakeAnswers = [
 
 test('插件导出契约', async () => {
   assert.equal(name, 'dsh-jingfang')
-  assert.deepEqual(inject.required, ['tools', 'systemPrompt'])
+  // Cordis 4 只认「服务名数组」；写成 { required, optional } 会等两个不存在的服务，
+  // fiber 永远 pending，Plugins 页显示「等待依赖」。
+  assert.ok(Array.isArray(inject), 'inject 必须是服务名数组')
+  assert.deepEqual(inject, ['tools', 'systemPrompt'])
   const host = makeHost([])
   apply(host.ctx)
   assert.deepEqual([...host.registered.keys()].sort(), [
@@ -89,6 +92,8 @@ test('插件导出契约', async () => {
   assert.equal(host.skills.length, 1)
   const skill = host.skills[0]
   assert.equal(skill.name, 'jingfang')
+  // 加载技能时 validateDefinition() 要求 source 是字符串，缺了会报 source must be a string
+  assert.equal(skill.source, 'runtime')
   assert.equal(skill.invocation.modelInvocable, true)
   assert.equal(skill.invocation.userInvocable, true)
   assert.match(skill.content, /宁可多问一句/)
