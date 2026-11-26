@@ -868,3 +868,80 @@ test('辨证：分差 <4% 时直接给双候选，不再弹选方问题', async 
   assert.match(result.value.message, /两首处方笺/)
   assert.equal(host.asked.length, 0)
 })
+
+test('每道问诊题都带兜底选项（以上都没有 / 没有测量 / 不清楚 等）', async () => {
+  const { questionsFor, STAGES } = await import('../lib/questions.js')
+  const FALLBACKS = [
+    '以上都没有',
+    '以上都不是',
+    '没有测量',
+    '不清楚，请医生判断',
+    '没有补充',
+    '不方便留名',
+    '不方便说',
+    '记不清',
+    '其他（请在下方填写）'
+  ]
+  for (const stage of STAGES) {
+    for (const question of questionsFor(stage)) {
+      const labels = question.options.map((option) => option.label)
+      assert.ok(
+        labels.some((label) => FALLBACKS.includes(label)),
+        `阶段 ${stage} 的「${question.header ?? question.id}」没有兜底选项：${labels.join('、')}`
+      )
+    }
+  }
+  // 症状分类卡与舌象卡必须明确带「以上都没有」
+  for (const stage of ['symptoms', 'symptoms2', 'signs']) {
+    for (const question of questionsFor(stage)) {
+      if (question.id.startsWith('sym_') || question.id === 'tongue') {
+        assert.ok(
+          question.options.some((option) => option.label === '以上都没有'),
+          `「${question.header ?? question.id}」缺「以上都没有」`
+        )
+      }
+    }
+  }
+})
+
+test('兜底选项不会污染病历', async () => {
+  const { applyAnswers } = await import('../lib/questions.js')
+  const { emptyCase } = await import('../lib/engine/case.js')
+  const result = applyAnswers(emptyCase(), [
+    { id: 'sym_cold_heat', selected: ['以上都没有'] },
+    { id: 'tongue', selected: ['以上都没有'] },
+    { id: 'context', selected: ['以上都没有'] },
+    { id: 'age', selected: ['不方便说'] },
+    { id: 'sex', selected: ['不方便说'] },
+    { id: 'duration', selected: ['记不清'] }
+  ])
+  assert.deepEqual(result.symptoms, [])
+  assert.deepEqual(result.tongue, [])
+  assert.deepEqual(result.context, [])
+  assert.equal(result.patient.age, null)
+  assert.equal(result.patient.sex, '')
+  assert.equal(result.duration, '')
+})
+
+test('质疑追问带「说不清 / 没有特别担心的」出口，且不计入依据', async () => {
+  const { SOURCE_NONE, CONCERN_NONE, sourceQuestion, concernQuestion } = await import('../lib/engine/discuss.js')
+  assert.ok(sourceQuestion().options.some((option) => option.label === SOURCE_NONE))
+  assert.ok(concernQuestion().options.some((option) => option.label === CONCERN_NONE))
+
+  const host = makeHost([
+    [
+      { id: 'objection_source', selected: [SOURCE_NONE] },
+      { id: 'objection_concern', selected: [CONCERN_NONE] }
+    ]
+  ])
+  apply(host.ctx)
+  const result = await run(host, 'jingfang_discuss', {
+    case: guizhiCase,
+    formula: '桂枝汤',
+    objection: '我总觉得这个方不太对，但也说不上来为什么。',
+    online: false
+  })
+  assert.equal(result.value.status, 'maintain', result.value.message)
+  assert.ok(!result.value.markdown.includes('您的说法来自'), '占位选项不应被当成依据')
+  assert.ok(!result.value.markdown.includes('您担心'), '占位选项不应被当成担心')
+})

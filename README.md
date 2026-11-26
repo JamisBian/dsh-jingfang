@@ -21,7 +21,7 @@
 | --- | --- |
 | 1. 先问姓名、年龄、性别 | `jingfang_consult({stage:"intake"})` 弹出 6 个问题：称呼、年龄、性别、主诉、病程、特殊情况（妊娠/产后/哺乳等） |
 | 2. 继续问哪里不舒服 | `intake` 的「主诉」是多选题 + 自由补充，覆盖 9 大类常见不适 |
-| 3. 选项列表填具体症状、体温、血压、脉搏、脉象 | `stage:"symptoms"` / `"symptoms2"` / `"signs"` 共 21 题：症状 9 组多选（90 项症状 + 12 舌象 + 13 脉象）、体温/血压/脉搏区间选项 + 数值、舌象 12 项、脉象 13 项 |
+| 3. 选项列表填具体症状、体温、血压、脉搏、脉象 | `stage:"symptoms"` / `"symptoms2"` / `"signs"` 共 21 题：症状 9 组多选（90 项症状 + 12 舌象 + 13 脉象）、体温/血压/脉搏区间选项 + 数值、舌象 12 项、脉象 13 项；每题都带「以上都没有 / 没有测量 / 不清楚」兜底选项 |
 | 4. 给出可能方剂，继续用选项列表确认 | `jingfang_differentiate`：先自动弹「鉴别要点」多选，再弹「候选方剂」单选（含匹配度与方证摘要） |
 | 5. 查文献，确认有依据再开方 | `jingfang_evidence`：查内置《伤寒论》《金匮要略》条文 + 实时 PubMed + 中文期刊（中文部分走 dsh-tcm-lit）；`jingfang_prescribe` 会**重新复核一遍**才出方 |
 | 6. 没有文献支撑就换方，回到第 4 步 | `verdict ≠ supported` 时 `prescribe` 默认拒绝并返回 `alternatives`；两条例外（最高匹配 >70%、分差 <4% 双候选）由工具判定并强制标注 |
@@ -420,7 +420,7 @@ lib/
     literature.js    中文期刊题录（转调 dsh-tcm-lit 的 tcm_lit_search）
     prescribe.js     处方笺
     discuss.js       质疑应对（禁忌/新信息/应答稿）
-test/                28 个引擎测试 + 34 个流程测试 + 9 个文献桥接测试 + 6 个客户端卡片测试
+test/                28 个引擎测试 + 37 个流程测试 + 9 个文献桥接测试 + 6 个客户端卡片测试
 scripts/check.mjs    包结构自检（bundle/client/id/exports 契约）
 scripts/coverage.mjs 金匮 22 篇覆盖度报告
 scripts/coverage-shanghan.mjs 伤寒六经覆盖度报告
@@ -437,7 +437,7 @@ docs/                插件客户端契约调研（0.2.2 实测，供二次开�
 
 ```bash
 node scripts/check.mjs     # 24 项包结构检查
-node --test test/*.test.mjs  # 77 个测试
+node --test test/*.test.mjs  # 80 个测试
 ```
 
 发布（仓库即工作区，直接在这儿改、在这儿提交）：
@@ -448,7 +448,7 @@ node --test test/*.test.mjs  # 77 个测试
 ./scripts/release.sh --no-push        # 只提交不推送
 ```
 
-自检（77 个测试 + 24 项包检查）不通过就中止提交；无变更时直接退出，不产生空提交。
+自检（80 个测试 + 24 项包检查）不通过就中止提交；无变更时直接退出，不产生空提交。
 
 ---
 
