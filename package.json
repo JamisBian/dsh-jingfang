@@ -1,7 +1,7 @@
 {
   "name": "dsh-jingfang",
   "version": "0.1.0",
-  "description": "中医经方问诊插件：以选项列表问诊 → 方证辨证 → 经典原文与 PubMed 文献核查 → 确认后开方，并内置「守正答辩」应对患者质疑。",
+  "description": "中医经方问诊插件：以选项列表问诊 → 方证辨证 → 经典原文、PubMed 与中文期刊（dsh-tcm-lit）文献核查 → 确认后开方，并内置「守正答辩」应对患者质疑。",
   "keywords": [
     "deepseek",
     "harness",
@@ -16,7 +16,10 @@
     "dsh-plugin",
     "deepseek-harness",
     "cordis-plugin",
-    "traditional-chinese-medicine"
+    "traditional-chinese-medicine",
+    "中文文献",
+    "中文期刊",
+    "中医文献检索"
   ],
   "repository": {
     "type": "git",

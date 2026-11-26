@@ -3,6 +3,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import { apply, name, inject } from '../lib/index.js'
+import { normalizeCase } from '../lib/engine/case.js'
+import { rankFormulas } from '../lib/engine/match.js'
+import { verify } from '../lib/engine/evidence.js'
 
 /** 造一个假 ctx：工具表 + 记录提问 + 按脚本作答。 */
 function makeHost(script) {
@@ -175,6 +178,8 @@ test('完整接诊流程：桂枝汤证', async () => {
     online: false
   })
   assert.equal(prescribe.value.status, 'prescribed', prescribe.value.message)
+  assert.equal(prescribe.value.basis, 'evidence')
+  assert.ok(!prescribe.text.includes('无文献支撑'), '有文献支撑的方不应被标成无文献')
   assert.match(prescribe.text, /处方笺/)
   assert.match(prescribe.text, /1 两 = 3 克/)
   assert.match(prescribe.text, /免责声明|不能替代面诊/)
@@ -215,6 +220,7 @@ test('文献不足时开方被拦截', async () => {
   assert.equal(result.value.status, 'blocked')
   assert.ok(result.value.alternatives.length > 0)
   assert.match(result.text, /不能开方/)
+  assert.match(result.value.message, /未达到免文献开方门槛|不是当前最高匹配方/)
 })
 
 test('危险信号直接建议就医', async () => {
@@ -765,4 +771,100 @@ test('医师强制开方口令：默认关闭，配置后才生效', async () =>
   const wrong = setup({ overridePhrase: phrase })
   const stillBlocked = await run(wrong, 'jingfang_prescribe', { case: record, formula: '天雄散', clinician_override: '瞎猜的', online: false })
   assert.equal(stillBlocked.value.status, 'blocked')
+})
+
+test('免文献开方：最高匹配 >70% 时文献不支持也可开，且处方笺强制标注', async () => {
+  const host = makeHost([[{ id: 'confirm_prescribe', selected: ['确认开方（无文献支撑）'] }]])
+  apply(host.ctx)
+  const record = {
+    patient: { name: '某', age: 35, sex: '男' },
+    chief: '高热大汗口渴',
+    symptoms: ['fever', 'profuse_sweat', 'thirst_cold', 'restlessness', 'dry_mouth', 'hard_stool'],
+    pulse: ['pulse_surging']
+  }
+  const c = normalizeCase(record)
+  const top = rankFormulas(c)[0]
+  assert.equal(top.formula.name, '白虎汤')
+  assert.ok(top.score > 0.7, `匹配度应 >70%：${top.score}`)
+  const report = await verify(c, top.formula, { online: false })
+  assert.notEqual(report.verdict, 'supported', '白虎汤本例不应有经典条文支撑')
+
+  const result = await run(host, 'jingfang_prescribe', { case: record, formula: '白虎汤', online: false })
+  assert.equal(result.value.status, 'prescribed', result.value.message)
+  assert.equal(result.value.basis, 'match-only')
+  assert.equal(result.value.match.coverage, '100%')
+  assert.match(result.text, /无文献支撑/)
+  assert.match(result.text, /处方笺/)
+  assert.match(host.asked[0].questions[0].question, /无文献支撑/)
+  assert.match(host.asked[0].questions[0].options.map((o) => o.label).join('|'), /确认开方（无文献支撑）/)
+})
+
+test('双候选：两方分差 <4% 时分别开方，由患者自己选', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const record = {
+    patient: { name: '某', age: 42, sex: '女' },
+    chief: '失眠心悸',
+    symptoms: ['insomnia', 'restlessness', 'palpitation', 'night_sweat', 'dizziness', 'fatigue'],
+    pulse: ['pulse_thin']
+  }
+  const [a, b] = rankFormulas(normalizeCase(record))
+  assert.equal(a.formula.name, '酸枣仁汤')
+  assert.equal(b.formula.name, '栀子甘草豉汤')
+  assert.ok(a.score - b.score < 0.04)
+  assert.ok(a.score > 0.7 && b.score > 0.7)
+
+  const result = await run(host, 'jingfang_prescribe', { case: record, formula: '酸枣仁汤', online: false })
+  assert.equal(result.value.status, 'choose', result.value.message)
+  assert.equal(result.value.gap, 1.4)
+  assert.equal(result.value.sheets.length, 2)
+  assert.equal(result.value.verdicts.a, 'supported')
+  assert.equal(result.value.verdicts.b, 'supported')
+  assert.match(result.text, /双候选处方/)
+  assert.match(result.text, /酸枣仁汤 处方笺/)
+  assert.match(result.text, /栀子甘草豉汤 处方笺/)
+  assert.match(result.text, /不得同时服用/)
+  assert.match(result.value.questions[0].question, /分差仅 1\.4%/)
+})
+
+test('双候选：无文献支撑的那首单独标注，不拖累另一首', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const record = {
+    patient: { name: '某', age: 50, sex: '男' },
+    chief: '高热口渴乏力',
+    symptoms: ['thirst_cold', 'profuse_sweat', 'fever', 'fatigue', 'dry_mouth', 'weight_loss'],
+    pulse: ['pulse_surging']
+  }
+  const c = normalizeCase(record)
+  const [a, b] = rankFormulas(c)
+  assert.equal(a.formula.name, '白虎加人参汤')
+  assert.equal(b.formula.name, '白虎汤')
+  assert.equal((await verify(c, a.formula, { online: false })).verdict, 'supported')
+  assert.equal((await verify(c, b.formula, { online: false })).verdict, 'unsupported')
+
+  const result = await run(host, 'jingfang_prescribe', { case: record, formula: '白虎加人参汤', online: false })
+  assert.equal(result.value.status, 'choose', result.value.message)
+  assert.deepEqual(result.value.verdicts, { a: 'supported', b: 'unsupported' })
+  assert.ok(!result.value.sheets[0].markdown.includes('候选处方（无文献支撑）'))
+  assert.ok(result.value.sheets[1].markdown.includes('候选处方（无文献支撑）'))
+})
+
+test('辨证：分差 <4% 时直接给双候选，不再弹选方问题', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const result = await run(host, 'jingfang_differentiate', {
+    case: {
+      patient: { name: '某', age: 42, sex: '女' },
+      chief: '失眠心悸',
+      symptoms: ['insomnia', 'restlessness', 'palpitation', 'night_sweat', 'dizziness', 'fatigue'],
+      pulse: ['pulse_thin']
+    }
+  })
+  assert.equal(result.value.status, 'decided', result.value.message)
+  assert.ok(result.value.tie !== undefined, '应带双候选信息')
+  assert.equal(result.value.tie.a.name, '酸枣仁汤')
+  assert.equal(result.value.tie.b.name, '栀子甘草豉汤')
+  assert.match(result.value.message, /两首处方笺/)
+  assert.equal(host.asked.length, 0)
 })
