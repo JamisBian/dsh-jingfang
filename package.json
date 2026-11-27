@@ -1,6 +1,6 @@
 {
   "name": "dsh-jingfang",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "中医经方问诊插件：以选项列表问诊 → 方证辨证 → 经典原文、PubMed 与中文期刊（dsh-tcm-lit）文献核查 → 确认后开方，并内置「守正答辩」应对患者质疑。",
   "keywords": [
     "deepseek",
