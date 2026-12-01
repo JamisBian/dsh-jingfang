@@ -102,6 +102,7 @@ test('client bundle 注册全部工具卡片', () => {
       'jingfang_discuss',
       'jingfang_evidence',
       'jingfang_export',
+      'jingfang_followup',
       'jingfang_formula',
       'jingfang_prescribe'
     ]

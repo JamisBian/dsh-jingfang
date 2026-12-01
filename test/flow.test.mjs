@@ -86,6 +86,7 @@ test('插件导出契约', async () => {
     'jingfang_discuss',
     'jingfang_evidence',
     'jingfang_export',
+    'jingfang_followup',
     'jingfang_formula',
     'jingfang_prescribe'
   ])
