@@ -132,8 +132,9 @@ test('完整接诊流程：桂枝汤证', async () => {
       { id: 'pulse', selected: ['浮', '微/弱'] },
       { id: 'notes', selected: [], custom: '平时易出汗' }
     ],
-    // differentiate：鉴别问题（无新增）+ 候选选择
+    // differentiate：强制补问一轮 + 鉴别问题（无新增）+ 候选选择
     [{ id: 'discriminate_1', selected: ['以上都没有'] }],
+    [{ id: 'discriminate_2', selected: ['以上都没有'] }],
     [{ id: 'choose_formula', selected: [] }]
   ])
   apply(host.ctx)
@@ -342,6 +343,7 @@ test('质疑：没有提问界面时退化为 manual', async () => {
 
 test('辨证卡显示方证详解（patternDetail）', async () => {
   const host = makeHost([
+    [{ id: 'discriminate_1', selected: ['以上都没有'] }],
     [{ id: 'choose_formula', selected: ['小柴胡汤（推荐）——68%'] }]
   ])
   apply(host.ctx)
@@ -474,7 +476,7 @@ test('方族鉴别：承气汤家族也会触发', async () => {
 
 test('家族鉴别：患者说「说不清」时退出，不硬套', async () => {
   const host = makeHost([
-    [{ id: 'family_sini_daiyang', selected: ['说不清 / 都不像'] }],
+    [{ id: 'family_sini_daiyang', selected: ['以上都没有（说不清 / 都不像）'] }],
     [{ id: 'family_sini_pattern', selected: [] }],
     [{ id: 'discriminate_2', selected: ['以上都没有'] }]
   ])
@@ -881,6 +883,7 @@ test('每道问诊题都带兜底选项（以上都没有 / 没有测量 / 不�
     '没有补充',
     '不方便留名',
     '不方便说',
+    '不便填写',
     '记不清',
     '其他（请在下方填写）'
   ]
@@ -946,4 +949,200 @@ test('质疑追问带「说不清 / 没有特别担心的」出口，且不计�
   assert.equal(result.value.status, 'maintain', result.value.message)
   assert.ok(!result.value.markdown.includes('您的说法来自'), '占位选项不应被当成依据')
   assert.ok(!result.value.markdown.includes('您担心'), '占位选项不应被当成担心')
+})
+
+test('预填 JSON 病历：已填字段不再询问，并附最终数据', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const seed = {
+    patient: { name: '测试患者', age: 30, ageBand: '', sex: '男' },
+    chief: '反复咳嗽、咽痛',
+    duration: '1–4周',
+    vitals: { tempC: 36.6, sbp: 120, dbp: 80, pulse: 75 },
+    symptoms: ['fever', 'cough'],
+    tongue: ['tongue_pink', 'coat_thin_white'],
+    pulse: ['pulse_float'],
+    notes: '',
+    allergy: '',
+    context: [],
+    asked: ['cough']
+  }
+  const intake = await run(host, 'jingfang_consult', { stage: 'intake', case: seed })
+  assert.equal(intake.value.status, 'ok')
+  assert.equal(host.asked.length, 0, '预填资料已齐全，不应再弹 intake 问题')
+  assert.equal(intake.value.case.patient.age, 30)
+  assert.match(intake.value.message, /无需重复询问/)
+  assert.match(intake.value.message, /jingfang_differentiate/)
+  assert.match(intake.text, /### 最终数据（输入格式）/)
+  assert.deepEqual(intake.value.final_data.patient, { name: '测试患者', age: 30, ageBand: '', sex: '男' })
+  assert.ok(intake.value.case.askedQuestions.includes('tongue'))
+})
+
+test('最终数据输出：按输入 JSON 字段格式，完整保留内部状态', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const caseData = {
+    patient: { name: '张三', age: 35, sex: '男' },
+    chief: '感冒后头痛发热',
+    duration: '2天',
+    vitals: { tempC: 37.8, sbp: 120, dbp: 80, pulse: 82 },
+    symptoms: ['aversion_wind', 'fever', 'spontaneous_sweat', 'headache'],
+    tongue: ['tongue_pink', 'coat_thin_white'],
+    pulse: ['pulse_float', 'pulse_weak'],
+    notes: '',
+    allergy: '',
+    context: [],
+    asked: ['fever'],
+    askedQuestions: ['intake'],
+    worsened: ['headache'],
+    boosts: { guizhi_tang: 0.1 },
+    familyAnswers: [{ id: 'family_sini_daiyang', selected: ['脸色发白、没血色'] }],
+    selectedFormula: { id: 'guizhi_tang', name: '桂枝汤', source: 'differentiate', score: 0.81 }
+  }
+  const evidence = await run(host, 'jingfang_evidence', {
+    case: caseData,
+    formula: '桂枝汤',
+    online: false
+  })
+  assert.equal(evidence.value.status, 'ok')
+  assert.equal(evidence.value.verdict, 'supported')
+  assert.deepEqual(Object.keys(evidence.value.final_data), [
+    'patient', 'chief', 'duration', 'vitals', 'symptoms',
+    'tongue', 'pulse', 'notes', 'allergy', 'context', 'asked', 'worsened', 'askedQuestions',
+    'boosts', 'familyAnswers', 'selectedFormula'
+  ])
+  assert.deepEqual(evidence.value.final_data.worsened, ['headache'])
+  assert.deepEqual(evidence.value.final_data.boosts, { guizhi_tang: 0.1 })
+  assert.equal(evidence.value.final_data.selectedFormula.name, '桂枝汤')
+  assert.match(evidence.text, /### 最终数据（输入格式）/)
+  assert.ok(evidence.text.includes(JSON.stringify(evidence.value.final_data)))
+
+  // 把 final_data 原样作为 case 再传一次，内部状态与结果应完全一致。
+  const again = await run(host, 'jingfang_evidence', {
+    case: evidence.value.final_data,
+    formula: '桂枝汤',
+    online: false
+  })
+  assert.equal(again.value.verdict, evidence.value.verdict)
+  assert.deepEqual(again.value.final_data, evidence.value.final_data)
+})
+
+test('方族 boost 与选方写回：重入不再重复问方族或选方', async () => {
+  const host = makeHost([
+    [{ id: 'family_sini_daiyang', selected: ['脸色发白、没血色'] }],
+    [{ id: 'choose_formula', selected: [] }]
+  ])
+  apply(host.ctx)
+  const result = await run(host, 'jingfang_differentiate', {
+    case: {
+      patient: { name: '某', age: 60, sex: '男' },
+      chief: '腹泻、手足厥冷',
+      symptoms: ['腹泻', '手足厥冷', '脉微欲绝', '畏寒肢冷'],
+      tongue: ['舌淡白'],
+      pulse: ['微/弱']
+    }
+  })
+  assert.equal(result.value.status, 'decided', result.value.message)
+  assert.ok(Object.keys(result.value.case.boosts).length > 0, '方族 boost 应写入 case.boosts')
+  assert.equal(result.value.case.familyAnswers[0].id, 'family_sini_daiyang')
+  assert.ok(result.value.case.askedQuestions.includes('family_sini_daiyang'))
+  assert.ok(result.value.case.askedQuestions.includes('choose_formula'))
+  assert.ok(result.value.case.selectedFormula !== null, '选方结果应写入 case')
+
+  const askedBefore = host.asked.length
+  const again = await run(host, 'jingfang_differentiate', { case: result.value.case })
+  assert.equal(again.value.status, 'decided', again.value.message)
+  assert.equal(host.asked.length, askedBefore, '已选方重入不应重复弹方族题或选方卡')
+})
+
+test('双候选选择写回 case：selected_formula 后不再重复二选一', async () => {
+  const host = makeHost([])
+  apply(host.ctx)
+  const record = {
+    patient: { name: '某', age: 42, sex: '女' },
+    chief: '失眠心悸',
+    symptoms: ['insomnia', 'restlessness', 'palpitation', 'night_sweat', 'dizziness', 'fatigue'],
+    pulse: ['pulse_thin']
+  }
+  const first = await run(host, 'jingfang_prescribe', { case: record, formula: '酸枣仁汤', online: false })
+  assert.equal(first.value.status, 'choose', first.value.message)
+  const chosenName = first.value.sheets[0].formula.name
+
+  const selected = await run(host, 'jingfang_prescribe', {
+    case: record,
+    formula: chosenName,
+    selected_formula: chosenName,
+    online: false
+  })
+  assert.equal(selected.value.status, 'prescribed', selected.value.message)
+  assert.equal(selected.value.sheet.formula.name, chosenName)
+  assert.ok(selected.value.case.askedQuestions.includes('choose_near_tie'))
+  assert.equal(selected.value.case.selectedFormula.name, chosenName)
+  assert.equal(selected.value.case.selectedFormula.source, 'prescribe_near_tie')
+
+  const reuse = await run(host, 'jingfang_prescribe', {
+    case: selected.value.case,
+    formula: chosenName,
+    online: false
+  })
+  assert.equal(reuse.value.status, 'prescribed', reuse.value.message)
+  assert.equal(reuse.value.sheet.formula.name, chosenName)
+})
+
+test('年龄：直接填写周岁，不再选年龄段', async () => {
+  const { questionsFor, parseAge } = await import('../lib/questions.js')
+  const age = questionsFor('intake').find((q) => q.id === 'age')
+  assert.equal(age.options.length, 1, '年龄题只留「不便填写」一个跳过项')
+  assert.equal(age.options[0].label, '不便填写')
+  assert.equal(parseAge('43'), 43)
+  assert.equal(parseAge('43岁'), 43)
+  assert.equal(parseAge('四十三'), 43)
+  assert.equal(parseAge('十八周岁'), 18)
+  assert.equal(parseAge('不便填写'), null)
+  assert.equal(parseAge('200'), null, '超出 120 不采纳')
+  assert.equal(parseAge(''), null)
+})
+
+test('严重副作用停药后转下一轮问诊：只补新变化，不退回去重问', async () => {
+  const host = makeHost([
+    [
+      { id: 'rv_worse', selected: ['以上都没有'] },
+      { id: 'rv_new', selected: ['以上都没有'] },
+      { id: 'rv_signs', selected: ['都没有变化'] }
+    ]
+  ])
+  apply(host.ctx)
+  const baseCase = normalizeCase({
+    patient: { name: '某', age: 40, sex: '男' },
+    chief: '胃脘不适',
+    symptoms: ['fever', 'aversion_wind', 'headache'],
+    tongue: ['tongue_pink'],
+    pulse: ['pulse_float']
+  })
+  const follow = await run(host, 'jingfang_followup', {
+    case: baseCase,
+    formula: '桂枝汤',
+    days: 2,
+    effect: '明显好转',
+    side_effect: '严重',
+    side_effect_detail: ['胃脘不适/恶心'],
+    adherence: '按说明'
+  })
+  assert.equal(follow.value.status, 'stop', follow.value.message)
+  assert.equal(follow.value.reconsult, true)
+  assert.equal(follow.value.next_stage, 'revisit')
+  assert.ok(follow.value.case.symptoms.includes('epigastric_distention'), '副作用表现应并入病历')
+
+  const revisit = await run(host, 'jingfang_consult', { stage: 'revisit', case: follow.value.case })
+  assert.equal(revisit.value.status, 'ok', revisit.value.message)
+  assert.deepEqual(host.asked[0].questions.map((q) => q.id), ['rv_worse', 'rv_new', 'rv_signs'])
+  assert.ok(revisit.value.case.askedQuestions.includes('rv_worse'))
+  assert.ok(revisit.value.case.askedQuestions.includes('rv_new'))
+  assert.ok(revisit.value.case.askedQuestions.includes('rv_signs'))
+
+  const askedBefore = host.asked.length
+  const again = await run(host, 'jingfang_consult', { stage: 'revisit', case: revisit.value.case })
+  assert.equal(again.value.status, 'ok')
+  assert.equal(host.asked.length, askedBefore, '第二轮 revisit 不应重复问已答过的题')
+  assert.match(again.value.message, /没有需要补问/)
 })

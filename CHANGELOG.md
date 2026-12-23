@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- feat: **对齐 dsh-zhongzhong 上线后的通用调整**（经方部分）：
+  - **预填病历**：`/jingfang` 后附 JSON 可作为 initial case；`consult` 跳过已填字段、`askedQuestions`、`asked` 选项，整卡无内容时不再空跑；主诉/症状/舌脉齐全时提示直接 `differentiate`。
+  - **最终数据**：所有带 `case` 入参的工具在返回值与卡片末尾附 `final_data`（按输入 JSON 字段格式，完整保留 `worsened`、`askedQuestions`、`boosts`、`familyAnswers`、`selectedFormula` 等内部状态），模型最终答复原样回传即可复现。
+  - **下一轮问诊**：`jingfang_consult({ stage: "revisit" })` 在严重副作用停药后只补问新出现/加重/指标变化；旧病历与已采集内容沿用，已问过的题不再重复。
+  - **用法核对**：`jingfang_followup` 先问是否按处方说明服用（剂量/次数/煎法/服法）；未按说明或说不清时返回 `status=usage`，先纠正用法、不加减换方，不把副作用直接归因于方证。严重副作用停药后带 `reconsult=true` 转 `revisit`。
+  - **方族 boost 与选方持久化**：方族答案写入 `case.familyAnswers`、boost 写入 `case.boosts`；`rankFormulas` 默认读取 boost，`differentiate`/`evidence`/高匹配例外/`prescribe` 共用同一口径。`choose_formula` 与 `selected_formula` 的选择写入 `case.selectedFormula`，重入不再重复问。
+  - **判定前补问**：`differentiate` 在给出结论前强制从 top-8 候选补问一次尚未采集的主症（w≥3），减少过早停止提问。
+  - **年龄直填**：`age` 改为直接填写周岁（支持 43 / 43岁 / 四十三 / 十八周岁），不再点选年龄段；分段表仅兼容旧会话。
+  - **危险信号**：补充妊娠期出血/腹痛/发热、3 岁以下幼儿急性症状、出血伴明显乏力等红旗。
+  - **技能注册**：等待 `skills` 服务挂载后再注册 `/jingfang`，POINTER 与技能一起出现，避免菜单错位。
+  - **质疑判定**：与首选差 <4% 的并列首选不再误判为 `revise`；`discuss` 依据中补充高匹配例外说明。
+- fix: `classicEvidence` 纳入症状库别名，问诊用词与原文表述更容易对上；`prescribe` 处方笺新增「高匹配度例外」专节与用药警示。
+- feat: 中文期刊检索式改为「方名 + 本案最高权重主症」，零命中自动放宽为方名重查（与 dsh-zhongzhong 同一口径）；PubMed 三层证据不变。
+- docs: 提示词、README、客户端卡片同步预填 JSON、final_data、revisit、用法核对与 boost 持久化。
+- test: 新增预填/最终数据/方族持久化/双候选选择写回/年龄直填/下一轮问诊/用法核对/红旗测试；全量 111 项通过。
+
 ## 0.3.0
 
 - feat: **医师口令内置**：口令随插件发布（`lib/tools.js` 的 `BUILTIN_OVERRIDE_PHRASE`），不再依赖本机 profile 配置——任何电脑装上插件即可用同一口令强制开方；部署方另配的 `overridePhrase` 仍然有效，两者都接受。

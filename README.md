@@ -19,7 +19,7 @@
 
 | 你的要求 | 插件怎么实现 |
 | --- | --- |
-| 1. 先问姓名、年龄、性别 | `jingfang_consult({stage:"intake"})` 弹出 6 个问题：称呼、年龄、性别、主诉、病程、特殊情况（妊娠/产后/哺乳等） |
+| 1. 先问姓名、年龄、性别 | `jingfang_consult({stage:"intake"})` 弹出 6 个问题：称呼、年龄（直接填周岁）、性别、主诉、病程、特殊情况（妊娠/产后/哺乳等） |
 | 2. 继续问哪里不舒服 | `intake` 的「主诉」是多选题 + 自由补充，覆盖 9 大类常见不适 |
 | 3. 选项列表填具体症状、体温、血压、脉搏、脉象 | `stage:"symptoms"` / `"symptoms2"` / `"signs"` 共 21 题：症状 9 组多选（90 项症状 + 12 舌象 + 13 脉象）、体温/血压/脉搏区间选项 + 数值、舌象 12 项、脉象 13 项；每题都带「以上都没有 / 没有测量 / 不清楚」兜底选项 |
 | 4. 给出可能方剂，继续用选项列表确认 | `jingfang_differentiate`：先自动弹「鉴别要点」多选，再弹「候选方剂」单选（含匹配度与方证摘要） |
@@ -31,11 +31,11 @@
 ## 设计原则（写进引擎，不只是写进提示词）
 
 1. **宁可多问，不可早断。**
-   `differentiate` 内置置信度门槛：主症命中不足、最高匹配度 < 60%、或首选与次选分差 < 8%（高匹配时 4%）时，**拒绝给出方剂选项**，只返回下一轮鉴别问题（最多自动追问 3 轮）。信息不够时工具只会说「继续问」。
+   `differentiate` 内置置信度门槛：主症命中不足、最高匹配度 < 60%、或首选与次选分差 < 8%（高匹配时 4%）时，**拒绝给出方剂选项**，只返回下一轮鉴别问题（最多自动追问 3 轮）。判定前还会强制从 top-8 候选里补问一次尚未采集到的主症（w≥3），避免「一自信就停止提问」。
 2. **提问一律用选项列表。**
-   只有姓名、具体体温、血压、脉搏留自由填写；其余全部点选，且每题都带「以上都没有 / 没有测量 / 不清楚」的兜底选项。
+   姓名、年龄（直接填写周岁）、具体体温、血压、脉搏留自由填写；其余全部点选，且每题都带「以上都没有 / 没有测量 / 不清楚」的兜底选项。
 3. **开方前必须患者确认。**
-   `prescribe` 会先弹「确认开方 / 先看文献依据 / 换一个方 / 暂不开方」，不确认不出方。分差 <4% 的双候选则改为：先给出两首完整处方笺与对比表，患者自己选一首（选定前不得服用）。
+   `prescribe` 会先弹「确认开方 / 先看文献依据 / 换一个方 / 暂不开方」，不确认不出方。分差 <4% 的双候选则改为：先给出两首完整处方笺与对比表，患者自己选一首（选定前不得服用）；患者选定后用 `selected_formula` 再调用一次，选择会写回病历。
 4. **文献是硬门槛，但有两个受控例外。**
    `supported` 需同时满足：① 条文原文中出现患者的阳性见症 ② 方证吻合度 ≥ 60%。只有现代研究（`modern-only`，PubMed 或中文期刊）**不算**支撑。工具离线时会如实标注「本次未联网」，绝不伪造文献。
    例外由工具判定并强制标注：① 本方是最高匹配方且 >70% 时，可无文献开方（处方笺标「无文献支撑」）；② 首选与次选分差 <4% 时，分别开出两首处方笺由患者二选一。合方仍要求两首方各自 `supported`。
@@ -142,6 +142,26 @@ dsh --profile web --dump-config | grep dsh-jingfang   # 应能看到 jingfang �
 > 为什么不全塞进系统提示：那会让每个会话都变成中医门诊。所以全局只留一句指引，
 > 完整流程（问诊顺序、提问原则、守正答辩、开方门槛）放在 `jingfang` 技能里，按需加载。
 
+### 预填病历与最终数据
+
+`/jingfang` 后面可以附一段 JSON 病历（字段与工具返回的 `case` 一致），已有内容不再重问：
+
+```json
+{
+  "patient": { "name": "张三", "age": 35, "sex": "男" },
+  "chief": "头痛发热",
+  "duration": "2天",
+  "vitals": { "tempC": 37.8, "sbp": 120, "dbp": 80, "pulse": 82 },
+  "symptoms": ["fever", "headache", "aversion_wind"],
+  "tongue": ["tongue_pink", "coat_thin_white"],
+  "pulse": ["pulse_float"],
+  "notes": "", "allergy": "", "context": [], "asked": []
+}
+```
+
+- 已给字段、已问过的题目（`askedQuestions`）与 `asked` 里的选项都会被跳过；主诉/症状/舌脉齐全时直接进入 `differentiate`。
+- 每个拿到病历的工具都会返回 `final_data`，内容就是下一次可直接回传的完整病历，含 `worsened`、`askedQuestions`、`boosts`、`familyAnswers`、`selectedFormula` 等内部状态；最终答复末尾原样附上 JSON 代码块即可。
+
 ## 用起来是什么样
 
 ```
@@ -188,27 +208,32 @@ AI：（jingfang_discuss）
 
 | 工具 | 作用 | 关键返回 |
 | --- | --- | --- |
-| `jingfang_consult` | 分阶段问诊（intake / symptoms / symptoms2 / signs） | 更新后的 `case`、病历摘要、下一阶段 |
-| `jingfang_differentiate` | 方证匹配 + 自动鉴别提问 + 候选确认 | `decided`（首选方与排序，分差 <4% 时带 `tie` 双候选）/ `need_more`（待问要点） |
-| `jingfang_evidence` | 条文核查 + PubMed + 中文期刊（dsh-tcm-lit） | `supported` / `weak` / `modern-only` / `unsupported` + `alternatives`，中文题录在 `chinese` |
+| `jingfang_consult` | 分阶段问诊（intake / symptoms / symptoms2 / signs），严重副作用停药后走 `revisit` 只补新变化 | 更新后的 `case`、病历摘要、下一阶段；支持 `/jingfang` 预填 JSON 并自动跳过已问内容 |
+| `jingfang_differentiate` | 方证匹配 + 自动鉴别提问 + 候选确认；方族答案/boost/选方写回 `case` | `decided`（首选方与排序，分差 <4% 时带 `tie` 双候选）/ `need_more`（待问要点） |
+| `jingfang_evidence` | 条文核查 + PubMed + 中文期刊（dsh-tcm-lit）；与排序共用 `case.boosts` | `supported` / `weak` / `modern-only` / `unsupported` + `alternatives`，中文题录在 `chinese`，高匹配例外在 `highMatch` |
 | `jingfang_formula` | 方剂详情（组成、折算、煎法、原文、禁忌） | Markdown 卡片 |
-| `jingfang_prescribe` | 红旗筛查 → 文献复核 → 患者确认 → 处方笺 | `prescribed` / `choose`（双候选，两首处方笺）/ `blocked` / `emergency` / `declined` / `change` |
-| `jingfang_followup` | 复诊守方：问清已服天数/疗效/副作用 → 守方 / 原方加减 1–2 味 / 慎换方 / 停药 | `continue` / `adjust` / `switch` / `stop`，含加减方向与换方风险清单 |
+| `jingfang_prescribe` | 红旗筛查 → 文献复核 → 患者确认 → 处方笺；支持 `selected_formula` 写回双候选选择 | `prescribed` / `choose`（双候选，两首处方笺）/ `blocked` / `emergency` / `declined` / `change` |
+| `jingfang_followup` | 复诊守方：问清已服天数/疗效/副作用/是否按方 → 守方 / 原方加减 1–2 味 / 慎换方 / 停药 | `continue` / `adjust` / `switch` / `stop` / `usage`，严重副作用停药后带 `reconsult` 转 `revisit` |
+| `jingfang_discuss` | 质疑应对（守正答辩） | `maintain`（附三层依据：方证 / 原文 / PubMed + 中文期刊）/ `revise`（认错改方） |
+
+所有带 `case` 入参的工具还会在返回值里附一份 `final_data`（按 `/jingfang` 预填 JSON 的字段格式整理，含 `worsened`/`askedQuestions`/`boosts`/`familyAnswers`/`selectedFormula` 等内部状态），模型应在每次最终答复末尾原样附上该 JSON 代码块。
 | `jingfang_discuss` | 质疑应对（守正答辩） | `maintain`（附三层依据：方证 / 原文 / PubMed + 中文期刊）/ `revise`（认错改方） |
 
 返回 `manual` 表示当前没有可用的提问界面；此时把返回的 `questions` 交给 `ask_user_question` 代问即可，流程不断。
 
 ### 复诊守方（效不更方）
 
-服药一两天「有效、略有副作用」时，**不要重新辨证开方**，先调 `jingfang_followup`。工具会先问清三件事——已服几天、疗效、副作用程度与表现，再按这张表处理：
+服药一两天「有效、略有副作用」时，**不要重新辨证开方**，先调 `jingfang_followup`。工具会先问清四件事——已服几天、疗效、副作用程度与表现、是否按处方说明服用（剂量/次数/煎法/服法），再按这张表处理：
 
 | 情形 | 处理 |
 | --- | --- |
+| 未按处方说明服用 / 说不清 | **先纠正用法**（`status=usage`）：暂不加减、不换方；副作用或无效先考虑用法偏差，不直接归因于方证 |
 | 有效 + 副作用无/轻微 | **守方**：原方不变，服完疗程（默认 3 天，可 7 天），不换方、不减药 |
 | 有效 + 副作用中等（能忍） | **原方加减 1–2 味**抑制副作用，君药与整体架构不动；确认后出「守方加减」处方笺 |
 | 1–2 天无变化 | **守方观察**到疗程满（药力未及），疗程满仍无效才换方 |
 | 疗程满无效 | **换方**：先评估现状（津液/胃气/出血/血压/妊娠），防新方造成更重的副作用 |
-| 副作用严重 / 可疑过敏 / 病情加重 / 危险信号 | **停药就医**，不用换方掩盖 |
+| 副作用严重 | **停药，转下一轮问诊**（`reconsult=true` → `jingfang_consult({ stage: "revisit", case })`）：沿用旧病历，只补问新出现/变化的情况 |
+| 可疑过敏 / 病情加重 / 危险信号 | **停药就医**，不用换方掩盖 |
 
 - 守方**不重新出方**：上一次的处方继续有效，工具只给复诊结论与注意事项。
 - 加减是硬门槛：最多 2 味，且自动核对十八反/十九畏。
@@ -454,7 +479,7 @@ docs/                插件客户端契约调研（0.2.2 实测，供二次开�
 
 ```bash
 node scripts/check.mjs     # 24 项包结构检查
-node --test test/*.test.mjs  # 80 个测试
+node --test test/*.test.mjs  # 111 个测试
 ```
 
 发布（仓库即工作区，直接在这儿改、在这儿提交）：
@@ -465,7 +490,7 @@ node --test test/*.test.mjs  # 80 个测试
 ./scripts/release.sh --no-push        # 只提交不推送
 ```
 
-自检（80 个测试 + 24 项包检查）不通过就中止提交；无变更时直接退出，不产生空提交。
+自检（111 个测试 + 24 项包检查）不通过就中止提交；无变更时直接退出，不产生空提交。
 
 ---
 

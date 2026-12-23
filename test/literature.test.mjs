@@ -184,3 +184,25 @@ test('中文题录不能把无条文支撑的方抬成 supported', async () => {
     globalThis.fetch = originalFetch
   }
 })
+
+test('检索式带一个主症；查不到时自动放宽为方名', async () => {
+  const { normalizeCase } = await import('../lib/engine/case.js')
+  const { clearChineseEvidenceCache } = await import('../lib/engine/literature.js')
+  clearChineseEvidenceCache()
+  const calls = []
+  const formula = resolveFormula('桂枝汤')
+  const tool = litTool((args) => {
+    calls.push(args.query)
+    if (args.query.includes(' ')) return { status: 'empty', total: 0, results: [], message: '' }
+    return { status: 'ok', source: 'openalex', total: 1, results: [work()], message: '' }
+  })
+  const caseData = normalizeCase({
+    symptoms: ['aversion_wind', 'fever', 'spontaneous_sweat', 'headache'],
+    pulse: ['pulse_float']
+  })
+  assert.equal(chineseQuery(formula, caseData), '桂枝汤 恶风')
+  const result = await chineseEvidence(formula, { ctx: hostWith(tool), caseData })
+  assert.equal(result.status, 'ok')
+  assert.equal(result.query, '桂枝汤')
+  assert.deepEqual(calls, ['桂枝汤 恶风', '桂枝汤'])
+})

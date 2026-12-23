@@ -593,3 +593,28 @@ test('伤寒补遗方也接入了仲圣方证要诀的讲解', async () => {
   const baitong = FORMULAS.find((x) => x.name === '白通汤')
   assert.match(patternDetail(baitong.id).brief, /四肢厥冷|下利/)
 })
+
+test('危险信号：妊娠出血/腹痛/发热、幼儿急性症状需红旗提示', () => {
+  const pregnant = redFlags(normalizeCase({ context: ['pregnancy'], symptoms: ['bleeding'] }))
+  assert.equal(pregnant.level, 'emergency')
+  assert.ok(pregnant.reasons.some((reason) => reason.includes('妊娠')))
+  const child = redFlags(normalizeCase({ patient: { age: 2 }, symptoms: ['fever', 'cough'] }))
+  assert.equal(child.level, 'emergency')
+  assert.ok(child.reasons.some((reason) => reason.includes('幼儿')))
+})
+
+test('boost 持久化：rankFormulas 默认读取 case.boosts，evidence 同口径', async () => {
+  const base = normalizeCase({
+    symptoms: ['fever', 'profuse_sweat', 'thirst_cold', 'restlessness', 'dry_mouth', 'hard_stool'],
+    pulse: ['pulse_surging']
+  })
+  const top = rankFormulas(base)[0]
+  const target = rankFormulas(base)[1]
+  const withBoost = normalizeCase({ ...base, boosts: { [target.formula.id]: 0.1 } })
+  const entry = rankFormulas(withBoost).find((item) => item.formula.id === target.formula.id)
+  assert.ok(entry.score > target.score, 'boost 应影响排序分数')
+  assert.ok(entry.score <= 1, 'boost 后分数仍须封顶在 1')
+  const report = await verify(withBoost, entry.formula, { online: false })
+  assert.ok(Math.abs(report.score - entry.score) < 0.011, 'evidence 与 ranking 应使用同一组 boost')
+  assert.notEqual(top.formula.id, undefined)
+})
